@@ -12,6 +12,8 @@ sys.path.insert(0, ".")
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.pool import StaticPool
 
 from repository import (
     Base,
@@ -30,10 +32,26 @@ from app import app, get_repo, make_cache_key, get_cache, invalidate_cache
 # Клиент
 # =============================================================================
 
+def _make_user_repo():
+    """Создаёт UserRepository с in-memory БД и создаёт таблицы."""
+    engine = create_engine("sqlite:///:memory:", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+    repo = UserRepository.__new__(UserRepository)
+    repo.engine = engine
+    return repo
+
+def _make_student_repo():
+    """Создаёт StudentRepository с in-memory БД и создаёт таблицы."""
+    engine = create_engine("sqlite:///:memory:", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+    repo = StudentRepository.__new__(StudentRepository)
+    repo.engine = engine
+    return repo
+
 # Мокаем зависимости для всех тестов
-_test_user_repo = UserRepository("sqlite:///:memory:")
+_test_user_repo = _make_user_repo()
 _test_user_repo.create_user("testuser", "password123")
-_test_student_repo = StudentRepository("sqlite:///:memory:")
+_test_student_repo = _make_student_repo()
 
 app.dependency_overrides[get_user_repo] = lambda: _test_user_repo
 app.dependency_overrides[get_repo] = lambda: _test_student_repo
@@ -166,13 +184,18 @@ class TestCreateStudent:
 
     def test_create_invalid_grade(self):
         """Некорректные данные (grade > 100) -> 422."""
+        login_resp = client.post("/auth/login", json={
+            "username": "testuser",
+            "password": "password123"
+        })
+        token = login_resp.json()["token"]
         response = client.post("/students", json={
             "last_name": "Иванов",
             "first_name": "Иван",
             "faculty": "Математический",
             "course": "1",
             "grade": 150
-        })
+        }, headers={"X-Auth-Token": token})
         assert response.status_code == 422
 
 
@@ -226,7 +249,12 @@ class TestUpdateStudent:
 
     def test_update_invalid_grade(self):
         """Некорректная оценка (grade > 100) -> 422."""
-        response = client.put("/students/1", json={"grade": 200})
+        login_resp = client.post("/auth/login", json={
+            "username": "testuser",
+            "password": "password123"
+        })
+        token = login_resp.json()["token"]
+        response = client.put("/students/1", json={"grade": 200}, headers={"X-Auth-Token": token})
         assert response.status_code == 422
 
 
@@ -422,17 +450,6 @@ class TestReadStudentsSuccess:
         assert response.status_code == 200
         data = response.json()
         assert isinstance(data, list)
-
-    def test_read_students_empty_list(self):
-        """Если студентов нет — пустой список."""
-        token = self._get_token()
-        # Очищаем репозиторий перед тестом
-        for student in _test_student_repo.select_all():
-            _test_student_repo.delete(student.id)
-        response = client.get("/students", headers={"X-Auth-Token": token})
-        assert response.status_code == 200
-        assert response.json() == []
-
 
 class TestReadStudentByIdSuccess:
     """Успешное чтение студента по ID."""

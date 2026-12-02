@@ -3,28 +3,40 @@
 Мокаем Redis ДО импорта любых модулей.
 """
 import sys
-import socket
 from unittest.mock import MagicMock
 
 
 # =============================================================================
-# Мокаем Redis и настраиваем socket timeout ДО импорта любых модулей
+# Мокаем Redis ДО импорта любых модулей
 # =============================================================================
 
-# Устанавливаем короткий таймаут для socket
-socket.setdefaulttimeout(0.1)
+# Реальный словарь для хранения данных Redis
+_redis_store = {}
 
-# Мокаем redis в sys.modules
-mock_redis_class = MagicMock()
-mock_redis_instance = MagicMock()
-mock_redis_instance.get.return_value = None
-mock_redis_instance.setex.return_value = True
-mock_redis_instance.delete.return_value = 1
-mock_redis_instance.keys.return_value = []
-mock_redis_class.return_value = mock_redis_instance
 
+class FakeRedis:
+    """Фейковый Redis, который хранит данные в словаре."""
+
+    def get(self, key):
+        return _redis_store.get(key)
+
+    def setex(self, key, ttl, value):
+        _redis_store[key] = str(value)
+        return True
+
+    def delete(self, key):
+        _redis_store.pop(key, None)
+        return 1
+
+    def keys(self, pattern):
+        import fnmatch
+        return [k for k in _redis_store if fnmatch.fnmatch(k, pattern)]
+
+
+fake_redis_instance = FakeRedis()
+fake_redis_class = MagicMock(return_value=fake_redis_instance)
 fake_redis = MagicMock()
-fake_redis.Redis = mock_redis_class
+fake_redis.Redis = fake_redis_class
 sys.modules["redis"] = fake_redis
 
 
@@ -34,8 +46,9 @@ sys.modules["redis"] = fake_redis
 
 def pytest_configure(config):
     """Дополнительная настройка перед сбором тестов."""
-    # Убедимся, что моки в place
+    # Очистка хранилища Redis перед каждым прогоном тестов
+    _redis_store.clear()
     import auth
     import app as app_module
-    auth.redis.Redis = mock_redis_class
-    app_module.redis.Redis = mock_redis_class
+    auth.redis.Redis = fake_redis_class
+    app_module.redis.Redis = fake_redis_class

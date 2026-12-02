@@ -48,7 +48,7 @@ class User(Base):
 
 class StudentRepository:
     def __init__(self, db_url: str = "sqlite:///students.db"):
-        self.engine = create_engine(db_url)
+        self.engine = create_engine(db_url, connect_args={"check_same_thread": False})
         Base.metadata.create_all(self.engine)
 
     # --- INSERT ---
@@ -193,7 +193,7 @@ def _verify_password(password: str, stored: str) -> bool:
 
 class UserRepository:
     def __init__(self, db_url: str = "sqlite:///users.db"):
-        self.engine = create_engine(db_url)
+        self.engine = create_engine(db_url, connect_args={"check_same_thread": False})
         Base.metadata.create_all(self.engine)
 
     def create_user(self, username: str, password: str) -> User:
